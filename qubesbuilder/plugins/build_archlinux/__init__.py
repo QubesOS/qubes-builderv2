@@ -185,6 +185,10 @@ class ArchlinuxBuildPlugin(BuildPlugin):
         pkgs_dir = artifacts_dir / "pkgs"
 
         qubes_repo_version = self.config.use_qubes_repo.get("version", None)
+        mirrors = self.config.get("mirrors", {})
+        servers = mirrors.get(self.dist.distribution) or mirrors.get(
+            self.dist.name, []
+        )
 
         # Compare previous artifacts hash with current source hash
         if all(
@@ -285,9 +289,7 @@ class ArchlinuxBuildPlugin(BuildPlugin):
                 "gen_path": f"{self.executor.get_plugins_dir()}/chroot_archlinux/scripts/generate-pacman",
                 "conf_template": pacman_conf_template,
                 "conf": pacman_conf,
-                "servers": self.config.get("mirrors", {}).get(
-                    self.dist.name, []
-                ),
+                "servers": servers,
             }
             pacman_args = {
                 **pacman_base_args,
