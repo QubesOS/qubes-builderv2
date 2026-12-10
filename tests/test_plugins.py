@@ -19,12 +19,14 @@
 
 import pytest
 import importlib
+import subprocess
 
 from qubesbuilder.config import Config
 from qubesbuilder.distribution import QubesDistribution
 from qubesbuilder.executors import ExecutorError
 import qubesbuilder.log as qb_log
 import qubesbuilder.plugins as qb_plugins
+from qubesbuilder.plugins.chroot_archlinux import get_devtools_check_cmd
 from qubesbuilder.plugins.upload import UploadError, UploadPlugin
 
 
@@ -209,3 +211,42 @@ def test_run_wraps_executor_error(config, monkeypatch):
 
     with pytest.raises(UploadError, match="Failed to upload to remote host"):
         plugin.run(repository_publish="unstable")
+
+
+def _run_chained(cmd):
+    # Executors chain commands with '&&' and run them with 'bash -c'.
+    return subprocess.run(
+        ["bash", "-c", " && ".join(cmd)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_devtools_check_missing_executable():
+    result = _run_chained(
+        get_devtools_check_cmd(["qb-missing-devtools-executable"])
+        + ["echo reached"]
+    )
+    assert result.returncode == 1
+    assert "qb-missing-devtools-executable not found" in result.stderr
+    assert "README.md" in result.stderr
+    assert "reached" not in result.stdout
+
+
+def test_devtools_check_available_executable():
+    result = _run_chained(get_devtools_check_cmd(["bash"]) + ["echo reached"])
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert "reached" in result.stdout
+
+
+def test_devtools_check_keeps_previous_failure():
+    result = _run_chained(
+        ["false"]
+        + get_devtools_check_cmd(["qb-missing-devtools-executable"])
+        + ["echo reached"]
+    )
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert "reached" not in result.stdout

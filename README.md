@@ -150,6 +150,9 @@ $ docker build -f dockerfiles/fedora.Dockerfile -t qubes-builder-fedora /var/cac
 
 ## Qubes executor
 
+The setup below can also be done automatically with Ansible, see
+[ansible/README.md](ansible/README.md).
+
 We assume that the [template](https://www.qubes-os.org/doc/templates/) chosen
 for building components inside a disposable qube is `fedora-39`. Install the
 following dependencies inside the template:
@@ -210,6 +213,23 @@ Set `qubes-builder-dvm` as the default disposable template for `work-qubesos`:
 
 ```bash
 $ qvm-prefs work-qubesos default_dispvm qubes-builder-dvm
+```
+
+### Arch Linux devtools
+
+Building Arch Linux packages or templates also requires Arch Linux `devtools`
+(`mkarchroot`, `archbuild`) inside the executor. The builder uses a fork of
+`devtools` pinned to a specific commit, which the Docker images install under
+`/usr/local`. For the Qubes executor, install it in the disposable template
+`qubes-builder-dvm`. Content of `/usr/local` is stored on its private volume,
+so it is inherited by the disposable qubes:
+
+```bash
+$ git clone -n https://gitlab.archlinux.org/fepitre/devtools
+$ cd devtools
+$ git checkout f91a1ac64d96a7cb38dc581eb4bd2ba0118d234c
+$ sudo make install DESTDIR=/ PREFIX=/usr/local
+$ sudo ln -s /usr/local/bin/archbuild /usr/local/bin/qubes-x86_64-build
 ```
 
 ### Qubes executor for secureboot signing
