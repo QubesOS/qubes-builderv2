@@ -35,6 +35,22 @@ fi
 
 dir="$(dirname "$buildinfo")"
 
+# File names come from the build executor, only accept plain files next to
+# the buildinfo file
+sed -n '/^Checksums-Sha256:/,/^[^ ]/{ /^ /p}' < "$buildinfo" |\
+while read -r _ _ name; do
+    case "$name" in
+        ""|.*|*/*)
+            echo "ERROR: invalid file name in buildinfo: '$name'" >&2
+            exit 1
+            ;;
+    esac
+    if [ -L "$dir/$name" ] || [ ! -f "$dir/$name" ]; then
+        echo "ERROR: '$name' is not a regular file in $dir" >&2
+        exit 1
+    fi
+done || exit 1
+
 # Print everything until old Signed-Checksums-Sha256: header, skipping signature
 # header if any
 (
