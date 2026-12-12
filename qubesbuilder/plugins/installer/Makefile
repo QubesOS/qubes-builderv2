@@ -148,8 +148,10 @@ iso-templates-cache: iso-prepare iso-parse-kickstart
 	#sed -i 's|gpgkey *= *file://\(.*\)|gpgkey=file://$(DNF_ROOT)\1|g' $(DNF_ROOT)/etc/yum.repos.d/qubes-templates.repo
 
 	$(DNF) $(DNF_OPTS) clean all
-	rpmkeys --root=$(DNF_ROOT) --import $$(sed -n '/gpgkey *= *file:/{s,.*file://,,;p}' $(DNF_ROOT)/etc/yum.repos.d/*.repo)
+	rpmkeys --root=$(DNF_ROOT) --import $$(awk '/^\[/{r=$$0} r!="[fedora]" && r!="[fedora-updates]" && sub(/^[ \t]*gpgkey *= *file:\/\//,"")' $(DNF_ROOT)/etc/yum.repos.d/*.repo)
 	umask 022; $(DNF) $(DNF_OPTS_TEMPLATES) --downloaddir=$(INSTALLER_DIR)/yum/installer/rpm --downloaddir=$(BUILDER_DIR)/repository/templates download $(TEMPLATE_PACKAGES)
+	# dnf download does not check signatures, even with gpgcheck=1
+	rpmkeys --root=$(DNF_ROOT) --define '_pkgverify_level all' --define '_pkgverify_flags 0x0' --checksig -- $(BUILDER_DIR)/repository/templates/*.rpm
 
 #
 # CAGE -> MOCK
