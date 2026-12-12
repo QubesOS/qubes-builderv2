@@ -16,6 +16,8 @@
 # with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
+import os
+import shutil
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -137,24 +139,77 @@ class ContainerExecutor(Executor):
             msg = f"Failed to copy-in: {content}"
             raise ExecutorError(msg, name=self.container.id)
 
+    @staticmethod
+    def _validate_copied_symlinks(path: Path):
+        if path.is_symlink():
+            raise ValueError(
+                f"refusing top-level symlink '{path.name}' -> '{os.readlink(path)}'"
+            )
+        if not path.is_dir():
+            return
+        resolved_root = path.resolve()
+        for walk_root, dirs, files in os.walk(path, followlinks=False):
+            root_p = Path(walk_root)
+            for name in (*dirs, *files):
+                entry = root_p / name
+                if entry.is_symlink():
+                    target = os.readlink(entry)
+                    if os.path.isabs(target):
+                        raise ValueError(
+                            f"refusing absolute symlink '{entry.relative_to(path)}' -> '{target}'"
+                        )
+                    try:
+                        resolved_target = (entry.parent / target).resolve()
+                    except RuntimeError as e:
+                        raise ValueError(
+                            f"refusing symlink loop '{entry.relative_to(path)}' -> '{target}'"
+                        ) from e
+                    if not resolved_target.is_relative_to(resolved_root):
+                        raise ValueError(
+                            f"refusing escaping symlink '{entry.relative_to(path)}' -> '{target}'"
+                        )
+
     def copy_out(self, source_path: PurePath, destination_dir: Path):  # type: ignore
         src = source_path.as_posix()
         dst = destination_dir.resolve()
+        dst_path = dst / source_path.name
+        dst.mkdir(parents=True, exist_ok=True)
 
-        cmd = [
-            self._container_client,
-            "cp",
-            f"{self.container.id}:{src}",
-            str(dst),
-        ]
-        try:
-            self.log.debug(f"copy-out (cmd): {' '.join(cmd)}")
-            dst.mkdir(parents=True, exist_ok=True)
-            subprocess.run(cmd, check=True, capture_output=True)
-        except subprocess.CalledProcessError as e:
-            content = sanitize_line(e.stderr.rstrip(b"\n")).rstrip()
-            msg = f"Failed to copy-out: {content}"
-            raise ExecutorError(msg, name=self.container.id)
+        with tempfile.TemporaryDirectory(dir=dst, prefix=".copy-out-") as tmp:
+            cmd = [
+                self._container_client,
+                "cp",
+                f"{self.container.id}:{src}",
+                tmp,
+            ]
+            try:
+                self.log.debug(f"copy-out (cmd): {' '.join(cmd)}")
+                subprocess.run(cmd, check=True, capture_output=True)
+            except subprocess.CalledProcessError as e:
+                content = sanitize_line(e.stderr.rstrip(b"\n")).rstrip()
+                msg = f"Failed to copy-out: {content}"
+                raise ExecutorError(msg, name=self.container.id)
+
+            entries = os.listdir(tmp)
+            if entries != [source_path.name]:
+                raise ExecutorError(
+                    f"Failed to copy-out: expected only '{source_path.name}', got {sorted(entries)}",
+                    name=self.container.id,
+                )
+            staged_item = Path(tmp) / source_path.name
+            try:
+                self._validate_copied_symlinks(staged_item)
+            except ValueError as e:
+                raise ExecutorError(
+                    f"Failed to copy-out: {e}", name=self.container.id
+                ) from e
+
+            if os.path.lexists(dst_path):
+                if dst_path.is_dir() and not dst_path.is_symlink():
+                    shutil.rmtree(dst_path)
+                else:
+                    os.unlink(dst_path)
+            os.rename(staged_item, dst_path)
 
     def cleanup(self):
         if self.container:

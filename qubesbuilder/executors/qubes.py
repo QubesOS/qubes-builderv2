@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path, PurePath
 from shlex import quote
 from time import sleep
@@ -116,14 +117,7 @@ class QubesExecutor(Executor):
         src = source_path
         dst = destination_dir.resolve()
 
-        # Remove local file or directory if exists
         dst_path = dst / src.name
-        if os.path.exists(dst_path):
-            if dst_path.is_dir():
-                shutil.rmtree(dst / src.name)
-            else:
-                os.remove(dst_path)
-
         dst.mkdir(parents=True, exist_ok=True)
 
         old_unpacker_path = "/usr/lib/qubes/qfile-unpacker"
@@ -133,17 +127,34 @@ class QubesExecutor(Executor):
         else:
             unpacker_path = old_unpacker_path
         encoded_src_path = encode_for_vmexec(str(src))
-        qrexec_call(
-            executor=self,
-            what="copy-out",
-            vm=self.dispvm,
-            service=f"{self.copy_out_service}+{encoded_src_path}",
-            args=[
-                unpacker_path,
-                str(os.getuid()),
-                str(dst),
-            ],
-        )
+
+        # Unpack into an empty sibling directory so the untrusted dispvm cannot
+        # add or overwrite other entries in shared directories like dst.
+        with tempfile.TemporaryDirectory(dir=dst, prefix=".copy-out-") as tmp:
+            qrexec_call(
+                executor=self,
+                what="copy-out",
+                vm=self.dispvm,
+                service=f"{self.copy_out_service}+{encoded_src_path}",
+                args=[
+                    unpacker_path,
+                    str(os.getuid()),
+                    tmp,
+                ],
+            )
+            entries = os.listdir(tmp)
+            if entries != [src.name]:
+                raise ExecutorError(
+                    f"Failed to copy-out: expected only '{src.name}', got {sorted(entries)}",
+                    name=self.dispvm,
+                )
+
+            if os.path.lexists(dst_path):
+                if dst_path.is_dir() and not dst_path.is_symlink():
+                    shutil.rmtree(dst_path)
+                else:
+                    os.unlink(dst_path)
+            os.rename(Path(tmp) / src.name, dst_path)
 
         if dig_holes and not dst_path.is_dir():
             try:

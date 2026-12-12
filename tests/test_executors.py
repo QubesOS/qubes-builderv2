@@ -425,3 +425,57 @@ def test_qubes_command_helpers():
     assert build_run_cmd_and_list(
         "builder-dvm", [["echo", "a"], ["echo", "b"]]
     ) == ["/usr/bin/qvm-run-vm", "--", "builder-dvm", "echo a && echo b"]
+
+
+def test_qubes_copy_out_rejects_extra_entries(monkeypatch, tmp_path):
+    dst = tmp_path / "sources"
+    sibling = dst / "other-comp"
+    sibling.mkdir(parents=True)
+    (sibling / "clean.txt").write_text("clean\n")
+
+    def fake_qrexec_call(executor, what, vm, service, args=None, **kwargs):
+        stage_dir = Path(args[2])
+        (stage_dir / "comp-a").mkdir()
+        (stage_dir / "comp-a" / "ok.txt").write_text("ok\n")
+        (stage_dir / "other-comp").mkdir()
+        (stage_dir / "other-comp" / "poison.txt").write_text("poison\n")
+        return b""
+
+    monkeypatch.setattr(
+        "qubesbuilder.executors.qubes.qrexec_call", fake_qrexec_call
+    )
+    executor = LinuxQubesExecutor(dispvm="builder-dvm")
+    executor.dispvm = "disp1234"
+    with pytest.raises(ExecutorError, match="Failed to copy-out"):
+        executor.copy_out(Path("/builder/comp-a"), dst)
+
+    assert not (dst / "comp-a").exists()
+    assert not (sibling / "poison.txt").exists()
+    assert (sibling / "clean.txt").read_text() == "clean\n"
+
+
+def test_container_copy_out_rejects_escaping_symlinks(tmp_path):
+    valid_dir = tmp_path / "valid"
+    (valid_dir / "sub").mkdir(parents=True)
+    (valid_dir / "sub" / "a.txt").write_text("ok\n")
+    os.symlink("a.txt", valid_dir / "sub" / "b.txt")
+    ContainerExecutor._validate_copied_symlinks(valid_dir)
+
+    abs_dir = tmp_path / "abs"
+    abs_dir.mkdir()
+    os.symlink("/etc/passwd", abs_dir / "leak")
+    with pytest.raises(ValueError, match="absolute symlink"):
+        ContainerExecutor._validate_copied_symlinks(abs_dir)
+
+    esc_dir = tmp_path / "esc"
+    esc_dir.mkdir()
+    os.symlink("../outside", esc_dir / "leak")
+    with pytest.raises(ValueError, match="escaping symlink"):
+        ContainerExecutor._validate_copied_symlinks(esc_dir)
+
+    chain_dir = tmp_path / "chain"
+    (chain_dir / "sub").mkdir(parents=True)
+    os.symlink("b", chain_dir / "sub" / "a")
+    os.symlink("../../outside", chain_dir / "sub" / "b")
+    with pytest.raises(ValueError, match="escaping symlink"):
+        ContainerExecutor._validate_copied_symlinks(chain_dir)
