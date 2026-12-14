@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path, PurePath
 from shlex import quote
 from time import sleep
@@ -133,17 +134,27 @@ class QubesExecutor(Executor):
         else:
             unpacker_path = old_unpacker_path
         encoded_src_path = encode_for_vmexec(str(src))
-        qrexec_call(
-            executor=self,
-            what="copy-out",
-            vm=self.dispvm,
-            service=f"{self.copy_out_service}+{encoded_src_path}",
-            args=[
-                unpacker_path,
-                str(os.getuid()),
-                str(dst),
-            ],
-        )
+
+        # Put copy-out content into a temporary directory
+        with tempfile.TemporaryDirectory(dir=dst, prefix=".copy-out-") as tmp:
+            qrexec_call(
+                executor=self,
+                what="copy-out",
+                vm=self.dispvm,
+                service=f"{self.copy_out_service}+{encoded_src_path}",
+                args=[
+                    unpacker_path,
+                    str(os.getuid()),
+                    tmp,
+                ],
+            )
+            entries = sorted(os.listdir(tmp))
+            if entries != [src.name]:
+                raise ExecutorError(
+                    f"Failed to copy-out: expected only '{src.name}', got {entries}",
+                    name=self.dispvm,
+                )
+            os.rename(Path(tmp) / src.name, dst_path)
 
         if dig_holes and not dst_path.is_dir():
             try:

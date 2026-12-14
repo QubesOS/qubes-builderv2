@@ -425,3 +425,35 @@ def test_qubes_command_helpers():
     assert build_run_cmd_and_list(
         "builder-dvm", [["echo", "a"], ["echo", "b"]]
     ) == ["/usr/bin/qvm-run-vm", "--", "builder-dvm", "echo a && echo b"]
+
+
+def test_qubes_copy_out_extra_entries():
+    executor = LinuxQubesExecutor(
+        os.environ.get("QUBES_EXECUTOR_DISPVM", "builder-dvm")
+    )
+    builder_dir = executor.get_builder_dir()
+    service = "/usr/local/etc/qubes-rpc/qubesbuilder.FileCopyOut"
+    with tempfile.TemporaryDirectory() as temp_dir:
+        dst = Path(temp_dir) / "dst"
+        (dst / "toto").mkdir(parents=True)
+        (dst / "toto/clean").write_text("clean\n")
+        # Emulate a compromised dispvm sending another entry
+        agent = Path(temp_dir) / "copy-out-extra-entry"
+        agent.write_text(
+            "#!/bin/sh\n"
+            f"exec /usr/lib/qubes/qfile-agent {builder_dir}/titi {builder_dir}/toto\n"
+        )
+        cmd = [
+            f"mkdir -p {builder_dir}/titi {builder_dir}/toto",
+            f"echo evil > {builder_dir}/toto/evil",
+            f"sudo install -m 0755 {builder_dir}/{agent.name} {service}",
+            f"if [ -x /usr/sbin/restorecon ]; then sudo restorecon {service}; fi",
+        ]
+        with pytest.raises(ExecutorError, match="expected only 'titi'"):
+            executor.run(
+                cmd,
+                copy_in=[(agent, builder_dir)],
+                copy_out=[(builder_dir / "titi", dst)],
+            )
+        assert os.listdir(dst) == ["toto"]
+        assert os.listdir(dst / "toto") == ["clean"]
