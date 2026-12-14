@@ -148,8 +148,11 @@ iso-templates-cache: iso-prepare iso-parse-kickstart
 	#sed -i 's|gpgkey *= *file://\(.*\)|gpgkey=file://$(DNF_ROOT)\1|g' $(DNF_ROOT)/etc/yum.repos.d/qubes-templates.repo
 
 	$(DNF) $(DNF_OPTS) clean all
-	rpmkeys --root=$(DNF_ROOT) --import $$(sed -n '/gpgkey *= *file:/{s,.*file://,,;p}' $(DNF_ROOT)/etc/yum.repos.d/*.repo)
 	umask 022; $(DNF) $(DNF_OPTS_TEMPLATES) --downloaddir=$(INSTALLER_DIR)/yum/installer/rpm --downloaddir=$(BUILDER_DIR)/repository/templates download $(TEMPLATE_PACKAGES)
+
+# dnf download does not check signatures and kickstart qubes-host repo has no gpgkey
+iso-templates-verify:
+	$(INSTALLER_DIR)/scripts/verify-templates --root $(DNF_ROOT) --exclude-repo fedora --exclude-repo fedora-updates $(BUILDER_DIR)/repository/templates
 
 #
 # CAGE -> MOCK

@@ -505,7 +505,7 @@ class InstallerPlugin(Plugin):
                 cmd = [
                     f"mv {self.executor.get_builder_dir() / self.kickstart_path.name} {self.executor.get_sources_dir()}/qubes-release/conf/_builder_{self.kickstart_path.name}",
                     *self.kickstart_render_cmd(),
-                    f"sudo --preserve-env={','.join(self.environment.keys())} make -C {self.executor.get_plugins_dir()}/installer iso-parse-kickstart iso-templates-cache",
+                    f"sudo --preserve-env={','.join(self.environment.keys())} make -C {self.executor.get_plugins_dir()}/installer iso-parse-kickstart iso-templates-cache iso-templates-verify",
                 ]
                 try:
                     self.executor.run(
@@ -654,7 +654,7 @@ class InstallerPlugin(Plugin):
             cmd += [
                 f"sudo --preserve-env={','.join(self.environment.keys())} "
                 f"make -C {self.executor.get_plugins_dir()}/installer "
-                f"iso-prepare iso-packages-anaconda iso-packages-lorax",
+                f"iso-prepare iso-templates-verify iso-packages-anaconda iso-packages-lorax",
             ]
 
             try:
