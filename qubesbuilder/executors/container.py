@@ -16,12 +16,14 @@
 # with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
+import os
+import shutil
 import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path, PurePath
 from shlex import quote
-from typing import List, Tuple, Union, Dict, Any
+from typing import List, Optional, Tuple, Union, Dict, Any
 
 from qubesbuilder.common import sanitize_line
 from qubesbuilder.executors import Executor, ExecutorError
@@ -39,6 +41,28 @@ try:
 except ImportError:
     PodmanClient = None  # type: ignore[assignment,misc]
     PodmanError = ExecutorError  # type: ignore[assignment,misc]
+
+
+def get_invalid_symlink(entry: Path) -> Optional[Tuple[str, str]]:
+    """
+    Same symlink rules as qfile-unpacker
+    """
+    if entry.is_symlink():
+        return entry.name, os.readlink(entry)
+    root = os.path.realpath(entry)
+    for dirpath, dirnames, filenames in os.walk(entry):
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                continue
+            target = os.readlink(path)
+            real = os.path.realpath(path)
+            if (
+                os.path.isabs(target)
+                or os.path.commonpath([root, real]) != root
+            ):
+                return os.path.relpath(path, entry), target
+    return None
 
 
 class ContainerExecutor(Executor):
@@ -141,20 +165,45 @@ class ContainerExecutor(Executor):
         src = source_path.as_posix()
         dst = destination_dir.resolve()
 
-        cmd = [
-            self._container_client,
-            "cp",
-            f"{self.container.id}:{src}",
-            str(dst),
-        ]
-        try:
-            self.log.debug(f"copy-out (cmd): {' '.join(cmd)}")
-            dst.mkdir(parents=True, exist_ok=True)
-            subprocess.run(cmd, check=True, capture_output=True)
-        except subprocess.CalledProcessError as e:
-            content = sanitize_line(e.stderr.rstrip(b"\n")).rstrip()
-            msg = f"Failed to copy-out: {content}"
-            raise ExecutorError(msg, name=self.container.id)
+        # Remove local file or directory if exists
+        dst_path = dst / source_path.name
+        if os.path.exists(dst_path):
+            if dst_path.is_dir():
+                shutil.rmtree(dst_path)
+            else:
+                os.remove(dst_path)
+
+        dst.mkdir(parents=True, exist_ok=True)
+
+        # Put copy-out content into a temporary directory
+        with tempfile.TemporaryDirectory(dir=dst, prefix=".copy-out-") as tmp:
+            cmd = [
+                self._container_client,
+                "cp",
+                f"{self.container.id}:{src}",
+                tmp,
+            ]
+            try:
+                self.log.debug(f"copy-out (cmd): {' '.join(cmd)}")
+                subprocess.run(cmd, check=True, capture_output=True)
+            except subprocess.CalledProcessError as e:
+                content = sanitize_line(e.stderr.rstrip(b"\n")).rstrip()
+                msg = f"Failed to copy-out: {content}"
+                raise ExecutorError(msg, name=self.container.id)
+            entries = sorted(os.listdir(tmp))
+            if entries != [source_path.name]:
+                raise ExecutorError(
+                    f"Failed to copy-out: expected only '{source_path.name}', got {entries}",
+                    name=self.container.id,
+                )
+            tmp_path = Path(tmp) / source_path.name
+            invalid = get_invalid_symlink(tmp_path)
+            if invalid:
+                raise ExecutorError(
+                    f"Failed to copy-out: invalid symlink '{invalid[0]}' -> '{invalid[1]}'",
+                    name=self.container.id,
+                )
+            os.rename(tmp_path, dst_path)
 
     def cleanup(self):
         if self.container:

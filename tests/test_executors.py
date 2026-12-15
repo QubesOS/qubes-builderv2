@@ -457,3 +457,60 @@ def test_qubes_copy_out_extra_entries():
             )
         assert os.listdir(dst) == ["toto"]
         assert os.listdir(dst / "toto") == ["clean"]
+
+
+def test_copy_out_replace(executor):
+    with tempfile.TemporaryDirectory() as temp_dir:
+        dst = Path(temp_dir)
+        (dst / "titi").mkdir()
+        (dst / "titi/stale").write_text("stale\n")
+        builder_dir = executor.get_builder_dir()
+        cmd = [
+            f"mkdir -p {builder_dir}/titi",
+            f"echo new > {builder_dir}/titi/new",
+        ]
+        executor.run(cmd, copy_out=[(builder_dir / "titi", dst)])
+        assert os.listdir(dst) == ["titi"]
+        assert os.listdir(dst / "titi") == ["new"]
+
+
+def test_copy_out_symlinks(executor):
+    builder_dir = executor.get_builder_dir()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        dst = Path(temp_dir)
+        cmd = [
+            f"mkdir -p {builder_dir}/titi/sub",
+            f"echo titi > {builder_dir}/titi/file",
+            f"ln -s file {builder_dir}/titi/link",
+            f"ln -s .. {builder_dir}/titi/sub/up",
+        ]
+        executor.run(cmd, copy_out=[(builder_dir / "titi", dst)])
+        assert os.readlink(dst / "titi/link") == "file"
+        assert os.readlink(dst / "titi/sub/up") == ".."
+
+
+@pytest.mark.parametrize(
+    "link, target",
+    [
+        ("titi/link", "/etc/passwd"),
+        ("titi/link", "../toto"),
+        ("titi/link", "../../outside"),
+        ("titi/link", "sub/up/.."),
+        ("titi", "toto"),
+    ],
+)
+def test_copy_out_invalid_symlinks(executor, link, target):
+    if isinstance(executor, LocalExecutor):
+        pytest.skip("Local executor keeps symlinks as they are")
+    builder_dir = executor.get_builder_dir()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        cmd = [f"mkdir -p {builder_dir}/toto"]
+        if link != "titi":
+            cmd += [
+                f"mkdir -p {builder_dir}/titi/sub",
+                f"ln -s .. {builder_dir}/titi/sub/up",
+            ]
+        cmd += [f"ln -s {target} {builder_dir}/{link}"]
+        with pytest.raises(ExecutorError):
+            executor.run(cmd, copy_out=[(builder_dir / "titi", Path(temp_dir))])
+        assert os.listdir(temp_dir) == []
