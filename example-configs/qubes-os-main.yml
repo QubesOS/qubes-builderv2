@@ -104,6 +104,8 @@ components:
       # requires extra setup for signing, disable by default
       packages: false
   - artwork
+  - pytest
+  - python-pytest-asyncio
   - lvm2
   - grub2
   - grub2-theme
