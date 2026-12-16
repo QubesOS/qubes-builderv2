@@ -1,3 +1,4 @@
+import hashlib
 import importlib
 import random
 import shutil
@@ -718,3 +719,41 @@ def test_repository_shallow_clone(temp_directory):
         == "true"
     )
     assert (temp_directory / "version").exists()
+
+
+#
+# update-rpmbuildinfo
+#
+
+
+def test_update_rpmbuildinfo_file_names(monkeypatch, home_directory):
+    monkeypatch.setenv("GNUPGHOME", str(home_directory / "gnupg"))
+    build_dir = home_directory / "build"
+    build_dir.mkdir()
+    (build_dir / "foo.rpm").write_bytes(b"foo")
+    (home_directory / "outside.txt").write_bytes(b"outside")
+    buildinfo = build_dir / "foo.buildinfo"
+    cmd = [
+        str(
+            PROJECT_PATH
+            / "qubesbuilder/plugins/sign_rpm/scripts/update-rpmbuildinfo"
+        ),
+        str(buildinfo),
+        "gpg",
+        "632F8C69E01B25C9E0C3ADF2F360C0D259FB650C",
+    ]
+
+    # bar.rpm is listed but missing, as when copy-out skips a package
+    buildinfo.write_text(
+        "Format: 0.2-rpm\nChecksums-Sha256:\n 0 0 foo.rpm\n 0 0 bar.rpm\n"
+    )
+    subprocess.run(cmd, check=True)
+    subprocess.run(["gpg", "--verify", str(buildinfo)], check=True)
+    digest = hashlib.sha256(b"foo").hexdigest()
+    assert f" {digest} 3 foo.rpm\n" in buildinfo.read_text()
+
+    for name in ("../outside.txt", ".."):
+        content = f"Format: 0.2-rpm\nChecksums-Sha256:\n 0 0 {name}\n"
+        buildinfo.write_text(content)
+        assert subprocess.run(cmd).returncode != 0
+        assert buildinfo.read_text() == content
