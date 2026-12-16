@@ -1,0 +1,131 @@
+#!/usr/bin/python3
+#
+# The Qubes OS Project, http://www.qubes-os.org
+#
+# Copyright (C) 2026 Frédéric Pierret (fepitre) <frederic@invisiblethingslab.com>
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 2 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along
+# with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+import argparse
+import configparser
+import os
+import pathlib
+import re
+import subprocess
+import sys
+from urllib.parse import unquote, urlsplit
+
+import rpm
+
+TEMPLATE_PREFIX = "qubes-template-"
+
+
+def get_args():
+    parser = argparse.ArgumentParser(
+        description="Verify template RPMs with the repositories keys."
+    )
+    parser.add_argument("--root", metavar="PATH", required=True)
+    parser.add_argument(
+        "--exclude-repo", metavar="NAME", action="append", default=[]
+    )
+    parser.add_argument("templates_dir", metavar="PATH")
+    return parser.parse_args()
+
+
+def get_keys(repos_dir, exclude_repos):
+    keys = []
+    for repo_file in sorted(repos_dir.glob("*.repo")):
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(repo_file)
+        for repo in config.sections():
+            if repo in exclude_repos:
+                continue
+            for url in re.split(r"[\s,]+", config[repo].get("gpgkey", "")):
+                if not url:
+                    continue
+                parts = urlsplit(url)
+                if parts.scheme == "file" and parts.netloc in ("", "localhost"):
+                    keys.append(unquote(parts.path))
+                else:
+                    print(
+                        f"Warning: ignoring key '{url}' of repository '{repo}'",
+                        file=sys.stderr,
+                    )
+    return keys
+
+
+def verify_rpm(root, path):
+    """
+    Same checks as qvm-template verify_rpm
+    """
+    with open(path, "rb") as fd:
+        result = subprocess.run(
+            [
+                "rpmkeys",
+                f"--root={root}",
+                "--define=_pkgverify_level all",
+                "--define=_pkgverify_flags 0x0",
+                "--checksig",
+                "-",
+            ],
+            stdin=fd,
+            stdout=subprocess.PIPE,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+        output = result.stdout.decode(errors="replace").strip()
+        if result.returncode != 0 or output != "-: digests signatures OK":
+            return f"Invalid signature for '{path.name}': {output}"
+        fd.seek(0)
+        ts = rpm.TransactionSet()
+        ts.setVSFlags(rpm.RPMVSF_MASK_NOSIGNATURES)
+        name = ts.hdrFromFdno(fd)[rpm.RPMTAG_NAME]
+    if not name.startswith(TEMPLATE_PREFIX):
+        return f"Invalid template package '{name}' in '{path.name}'"
+    return None
+
+
+def main():
+    args = get_args()
+    rpms = sorted(pathlib.Path(args.templates_dir).glob("*.rpm"))
+    if not rpms:
+        return 0
+
+    keys = get_keys(
+        pathlib.Path(args.root) / "etc/yum.repos.d", args.exclude_repo
+    )
+    if not keys:
+        print("No signing key found in repositories", file=sys.stderr)
+        return 1
+
+    import_proc = subprocess.run(
+        ["rpmkeys", f"--root={args.root}", "--import"] + keys
+    )
+    if import_proc.returncode != 0:
+        return import_proc.returncode
+
+    failed = False
+    for path in rpms:
+        error = verify_rpm(args.root, path)
+        if error:
+            print(error, file=sys.stderr)
+            failed = True
+        else:
+            print(f"{path.name}: digests signatures OK")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
