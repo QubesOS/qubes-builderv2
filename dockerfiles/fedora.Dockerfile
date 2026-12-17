@@ -33,6 +33,7 @@ RUN dnf -y update && \
         rpm-build \
         rpmdevtools \
         rsync  \
+        sequoia-sqv \
         systemd-udev \
         tree \
         wget \
