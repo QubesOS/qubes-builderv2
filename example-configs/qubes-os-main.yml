@@ -104,6 +104,7 @@ components:
       # requires extra setup for signing, disable by default
       packages: false
   - artwork
+  - lvm2
   - pytest
   - python-pytest-asyncio
   - lvm2
