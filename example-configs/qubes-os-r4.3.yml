@@ -85,6 +85,7 @@ components:
   - intel-microcode:
       branch: main
   - linux-firmware
+  - alsa-sof-firmware
   - linux-kernel:
       branch: stable-6.18
       timeout: 21600
