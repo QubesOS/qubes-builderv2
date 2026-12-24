@@ -385,13 +385,11 @@ templateFile() {
             return
         fi
 
-        # Locate file in directory named after flavor
+        # A mapping can point to a shared root (e.g. template-whonix)
+        # or directly to a flavor directory. Check both layouts.
         if [ -n "${suffix}" ]; then
             # Append suffix to filename (before extension)
             # `minimal` is the template_flavor being used in comment example
-
-            # (TEMPLATE_FLAVOR_DIR/minimal/packages_qubes_suffix.list)
-            exists "${template_dir}/${template_flavor}/${path_parts[base]}_${suffix}${path_parts[dotext]}" || true
 
             # (TEMPLATE_FLAVOR_DIR/minimal/packages_qubes_suffix.list)
             exists "${template_dir}/${template_flavor}/${path_parts[base]}_${suffix}${path_parts[dotext]}" || true
