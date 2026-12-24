@@ -26,13 +26,14 @@
 # Given a series.conf file and debian patches directory, patches
 # are copied to debian patch directory
 
-USAGE="${0} <series.conf> <patchdir>"
+USAGE="${0} <series.conf> <patchdir> [<series.tail>]"
 
 set -e
 set -o pipefail
 
 SERIES_CONF="${1}"
 PATCH_DIR="${2}"
+SERIES_TAIL="${3}"
 
 if test $# -lt 2 || [ ! -e "${SERIES_CONF}" ]; then
 	echo "${USAGE}" >&2
@@ -57,5 +58,10 @@ do
         cp --preserve=timestamps "${ORIG_SRC}/${patch_file}" "${PATCH_DIR}"
     fi
 done < "${SERIES_CONF}"
+
+if [ -e "${SERIES_TAIL}" ]; then
+    cat "${SERIES_TAIL}" >> "${PATCH_DIR}/series"
+fi
+
 touch --reference="${SERIES_CONF}" "${PATCH_DIR}/series"
 touch --reference="${SERIES_CONF}" "${PATCH_DIR}"
