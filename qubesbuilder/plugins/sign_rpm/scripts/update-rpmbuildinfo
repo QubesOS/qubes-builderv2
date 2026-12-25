@@ -35,6 +35,18 @@ fi
 
 dir="$(dirname "$buildinfo")"
 
+checksums() {
+    sed -n '/^Checksums-Sha256:/,/^[^ ]/{ /^ /p}' < "$buildinfo"
+}
+
+# File names come from the build executor, refuse any outside $dir. This is
+# checked first, as an error in the loop below doesn't stop the pipe to gpg.
+checksums | while read -r _ _ name; do
+    case "$name" in
+        ..|*/*) echo "ERROR: invalid file name in $buildinfo: '$name'"; exit 1;;
+    esac
+done
+
 # Print everything until old Signed-Checksums-Sha256: header, skipping signature
 # header if any
 (
@@ -43,7 +55,7 @@ sed -n '/^Format:/,/^Signed-Checksums-Sha256:/{/^Signed-Checksums-Sha256/d; p}' 
 echo "Signed-Checksums-Sha256:"
 
 # Then, for each file listed in Checksums-Sha256, add it to Signed-Checksums-Sha256
-sed -n '/^Checksums-Sha256:/,/^[^ ]/{ /^ /p}' < "$buildinfo" |\
+checksums |\
 while read -r _ size name; do
     checksum=$(sha256sum -b "$dir/$name" | cut -c 1-64)
     size=$(stat -c '%s' "$dir/$name")
