@@ -27,6 +27,7 @@ reprepro
 rpm-build
 rpmdevtools
 rsync
+sequoia-sqv
 systemd-udev
 tree
 wget
