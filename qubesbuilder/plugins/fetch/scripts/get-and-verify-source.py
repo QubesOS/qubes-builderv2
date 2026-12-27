@@ -94,13 +94,18 @@ def verify_git_obj(gpg_client, keyring_dir, repository_dir, obj_type, obj_path):
                 for line in output.splitlines()
             ):
                 valid_sig_key = None
-                valid_sig_re = re.compile(
-                    rb"^\[GNUPG:\] VALIDSIG ([a-fA-F0-9]{40}) [0-9]{4}-[0-9]{2}-[0-9]{2}.*"
-                )
                 for line in output.splitlines():
-                    parsed_sig = valid_sig_re.match(line)
-                    if parsed_sig:
-                        valid_sig_key = parsed_sig.group(1)
+                    if not line.startswith(b"[GNUPG:] VALIDSIG "):
+                        continue
+                    fields = line.split()
+                    if len(fields) < 11:
+                        continue
+                    # VALIDSIG arg 10 (fields[11]) is the primary key fingerprint.
+                    key = fields[11] if len(fields) >= 12 else fields[2]
+                    if re.fullmatch(
+                        rb"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})", key
+                    ):
+                        valid_sig_key = key.upper()
                 if valid_sig_key:
                     return valid_sig_key.decode()
     except subprocess.CalledProcessError as e:
