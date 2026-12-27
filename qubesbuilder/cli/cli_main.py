@@ -31,7 +31,7 @@ from qubesbuilder.cli.cli_cleanup import cleanup
 from qubesbuilder.cli.cli_config import config
 from qubesbuilder.cli.cli_exc import CliError
 from qubesbuilder.cli.cli_installer import installer
-from qubesbuilder.cli.cli_lint import LintConfig, lint
+from qubesbuilder.cli.cli_lint import lint
 from qubesbuilder.cli.cli_list_deps import list_deps
 from qubesbuilder.cli.cli_package import package
 from qubesbuilder.cli.cli_repository import repository
@@ -156,12 +156,12 @@ def parse_config_from_cli(array):
     return result
 
 
-def init_context_obj(builder_conf: str, option: List = None, config_cls=Config):
+def init_context_obj(builder_conf: str, option: List = None):
     try:
         options = parse_config_from_cli(option) if option else {}
     except ValueError as e:
         raise CliError(f"Failed to parse CLI options: '{str(e)}'")
-    obj = ContextObj(config_cls(conf_file=builder_conf, options=options))
+    obj = ContextObj(Config(conf_file=builder_conf, options=options))
     return obj
 
 
@@ -238,7 +238,7 @@ def main(
         return
 
     if ctx.invoked_subcommand == "lint":
-        ctx.obj = init_context_obj(builder_conf, option, LintConfig)
+        ctx.obj = (builder_conf, parse_config_from_cli(option))
         return
 
     obj = init_context_obj(builder_conf=builder_conf, option=option)

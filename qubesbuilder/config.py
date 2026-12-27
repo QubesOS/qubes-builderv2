@@ -80,12 +80,20 @@ def deep_merge(a: dict, b: dict, allow_append: bool = False) -> dict:
 
 
 class Config:
-    def __init__(self, conf_file: Union[Path, str], options: dict = None):  # type: ignore
+    def __init__(
+        self,
+        conf_file: Union[Path, str],
+        options: Optional[dict] = None,
+        *,
+        reader=None,
+    ):
         # Keep path of configuration file
         self._conf_file = conf_file
 
         # Parse builder configuration file
-        self._conf = self.parse_configuration_file(conf_file, options)
+        self._conf = self.parse_configuration_file(
+            conf_file, options, reader=reader
+        )
 
         # Qubes OS distributions
         self._dists: List = []
@@ -138,18 +146,23 @@ class Config:
     def __repr__(self):
         return f"<Config {str(self._conf_file)}>"
 
-    @staticmethod
-    def _read_config(conf_file: Path):
-        return yaml.safe_load(conf_file.read_text())
-
     @classmethod
-    def _load_config(cls, conf_file: Path, options: dict = None):
+    def _load_config(
+        cls, conf_file: Path, options: dict = None, *, reader=None, parents=()
+    ):
+        resolved = conf_file.resolve()
+        if resolved in parents:
+            raise ConfigError(f"Circular include: {conf_file}")
         if not conf_file.exists():
             raise ConfigError(
                 f"Cannot find builder configuration '{conf_file}'."
             )
         try:
-            conf = cls._read_config(conf_file)
+            conf = (
+                reader(conf_file)
+                if reader
+                else yaml.safe_load(conf_file.read_text())
+            )
         except yaml.YAMLError as e:
             raise ConfigError(f"Failed to parse config '{conf_file}'.") from e
 
@@ -161,7 +174,13 @@ class Config:
             inc_path = Path(inc)
             if not inc_path.is_absolute():
                 inc_path = conf_file.parent / inc_path
-            included_data.append(cls._load_config(inc_path))
+            included_data.append(
+                cls._load_config(
+                    inc_path,
+                    reader=reader,
+                    parents=(*parents, resolved),
+                )
+            )
         if options and isinstance(options, dict):
             included_data.append(options)
 
@@ -220,12 +239,12 @@ class Config:
 
     @classmethod
     def parse_configuration_file(
-        cls, conf_file: Union[Path, str], options: Dict = None
+        cls, conf_file: Union[Path, str], options: Dict = None, *, reader=None
     ):
         if isinstance(conf_file, str):
             conf_file = Path(conf_file).resolve()
 
-        final_conf = cls._load_config(conf_file, options)
+        final_conf = cls._load_config(conf_file, options, reader=reader)
 
         # Merge dict from included configs
         for key in (
