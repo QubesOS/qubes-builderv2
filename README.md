@@ -1509,11 +1509,16 @@ Options available in `builder.yml`:
 
 - `automatic-upload-on-publish: bool` --- Automatic upload on publish/unpublish.
 
-- `mirrors: Dict` --- List of distributions mirrors where key refers to <package-set>-<distribution> or <distribution>. The former overrides the latter.
-  `<distribution_name | distribution>: List[str]` --- List of mirrors to be used in builder plugins.
-
-> Remark: `mirrors` support is partially implemented for now. It supports ArchLinux and Debian for template build only.
-> With respect to legacy builder, it allows to provide values for `ARCHLINUX_MIRROR` and `DEBIAN_MIRRORS`.
+- `mirrors: Dict` --- Map of distribution keys to lists of mirror URLs for
+  template builds, chroot initialization, and package builds on Arch Linux,
+  Debian, and Ubuntu.
+  - For Arch Linux, a nonempty `vm-archlinux` list takes precedence over
+    `archlinux`.
+  - For Debian and Ubuntu package builds, use `debian` or `ubuntu`,
+    respectively. Chroot initialization also accepts package-set-specific keys
+    such as `vm-bookworm`.
+  - Template builds pass the selected URLs to the legacy template scripts
+    through `ARCHLINUX_MIRROR` or `DEBIAN_MIRRORS`.
 
 - `git-run-inplace: bool` --- Run `git` directly on local sources available on the host when calling `fetch` stage for components. It overrides the defined executor for `fetch` stage by a local executor in order to call `git` directly into sources artifacts directory.
 
