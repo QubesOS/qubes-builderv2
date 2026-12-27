@@ -20,16 +20,20 @@
 from qubesbuilder.cli.cli_package import (
     _all_package_stage,
     _component_stage,
+    package,
 )
 from qubesbuilder.cli.cli_template import (
     _all_template_stage,
     _template_stage,
 )
 from qubesbuilder.common import PROJECT_PATH, STAGES
+from functools import partial
 from types import SimpleNamespace
 
 import click
+from click.testing import CliRunner
 
+from qubesbuilder.log import QubesBuilderLogger
 from qubesbuilder.config import Config
 
 DEFAULT_BUILDER_CONF = PROJECT_PATH / "tests/builder-ci.yml"
@@ -232,3 +236,45 @@ def test_component_stage_does_not_mutate_stages(tmp_path):
     stages = ["fetch", "prep"]
     _component_stage(config=cfg, components=[], distributions=[], stages=stages)
     assert stages == ["fetch", "prep"]
+
+
+def test_package_reports_files_after_chained_stages(tmp_path, monkeypatch):
+    cfg = _make_config(tmp_path)
+    obj = SimpleNamespace(config=cfg, components=[], distributions=[])
+    messages = []
+    monkeypatch.setattr(QubesBuilderLogger, "info", messages.append)
+    monkeypatch.chdir(tmp_path)
+    rpm = tmp_path / "rpm" / "example-1.x86_64.rpm"
+    deb = tmp_path / "example_1_amd64.deb"
+    rpm.parent.mkdir()
+    rpm.touch()
+    deb.touch()
+    (tmp_path / "old.deb").touch()
+
+    def get_jobs(stages, **kwargs):
+        if stages == ["build"]:
+            for dist, paths in [
+                ("fc", [rpm, rpm]),
+                ("deb", [deb.relative_to(tmp_path)]),
+                ("arch", []),
+            ]:
+                job = SimpleNamespace(stage="build", dist=dist, built_files=[])
+                job.run = partial(job.built_files.extend, paths)
+                yield job
+        elif stages == ["sign"]:
+            yield SimpleNamespace(
+                stage="sign", run=lambda: messages.append("signed")
+            )
+
+    monkeypatch.setattr(cfg, "get_jobs", get_jobs)
+    runner = CliRunner()
+    result = runner.invoke(package, ["build", "sign"], obj=obj)
+    assert result.exit_code == 0, result.exception
+    assert messages.count("Built files:") == 1
+    assert messages[-4:] == ["signed", "Built files:", str(deb), str(rpm)]
+
+    # All build jobs have already run in this session.
+    messages.clear()
+    result = runner.invoke(package, ["build"], obj=obj)
+    assert result.exit_code == 0, result.exception
+    assert "Built files:" not in messages

@@ -406,6 +406,9 @@ class DEBBuildPlugin(BuildPlugin):
             self.save_dist_artifacts_info(
                 stage=self.stage, basename=directory_bn, info=info
             )
+            self.built_files.extend(
+                artifacts_dir / deb for deb in packages_list
+            )
 
 
 PLUGINS = [DEBBuildPlugin]

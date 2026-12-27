@@ -23,6 +23,17 @@ def package():
     """
 
 
+@package.result_callback()
+@click.pass_context
+def _show_built_files(ctx, results):
+    # Chained stages share Click's metadata. Report once after the last stage.
+    paths = ctx.meta.get("built-files", set())
+    if paths:
+        QubesBuilderLogger.info("Built files:")
+        for path in sorted(paths):
+            QubesBuilderLogger.info(str(path))
+
+
 def _component_stage(
     config: Config,
     components: List[QubesComponent],
@@ -36,13 +47,11 @@ def _component_stage(
     QubesBuilderLogger.info(f"Running stages: {', '.join(stages)}")
 
     root_group: AliasedGroup | None = None
-    try:
-        ctx = click.get_current_context()
+    ctx = click.get_current_context(silent=True)
+    if ctx is not None:
         cmd = ctx.find_root().command
         if isinstance(cmd, AliasedGroup):
             root_group = cmd
-    except RuntimeError:
-        pass
 
     if config.get("skip-git-fetch", "default") == "default":
         config.set("skip-git-fetch", "fetch" not in stages)
@@ -114,6 +123,10 @@ def _component_stage(
         ):
             root_group.add_cleanup(job.executor.cleanup)
         job.run(**kwargs)
+        if ctx is not None and job.stage == "build":
+            ctx.meta.setdefault("built-files", set()).update(
+                path.absolute() for path in getattr(job, "built_files", ())
+            )
         session_jobs_done.add(job_key)
 
     config.set("session-jobs-done", session_jobs_done)
