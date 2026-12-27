@@ -1,4 +1,5 @@
 import importlib
+import os
 import random
 import shutil
 import string
@@ -9,9 +10,11 @@ import pytest
 
 from qubesbuilder.common import PROJECT_PATH
 
-get_and_verify_source = importlib.import_module(
+get_and_verify_source_module = importlib.import_module(
     "qubesbuilder.plugins.fetch.scripts.get-and-verify-source"
-).main
+)
+get_and_verify_source = get_and_verify_source_module.main
+verify_git_obj = get_and_verify_source_module.verify_git_obj
 
 
 def create_git_repository(repo_dir, env, sign_commit=False, sign_key=None):
@@ -557,6 +560,223 @@ def test_repository_with_multiple_distinct_signatures_not_in_maintainers(
         msg
         == f"Not enough distinct tag signatures. Found 0, mandatory minimum is 1."
     )
+
+
+def _gpg_env(gnupg_dir, home):
+    return dict(os.environ, GNUPGHOME=str(gnupg_dir), HOME=str(home))
+
+
+def _gpg(gnupg_dir, home, *args):
+    return subprocess.run(
+        [
+            "gpg",
+            "--batch",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=_gpg_env(gnupg_dir, home),
+    ).stdout
+
+
+def _fingerprints(gnupg_dir, home, name):
+    out = _gpg(gnupg_dir, home, "--with-colons", "--list-keys", name)
+    return [
+        line.split(":")[9]
+        for line in out.splitlines()
+        if line.startswith("fpr:")
+    ]
+
+
+def _create_key(gnupg_dir, home, name, signing_subkeys):
+    uid = f"{name} Maintainer <{name}@example.invalid>"
+    _gpg(
+        gnupg_dir, home, "--quick-generate-key", uid, "ed25519", "sign", "never"
+    )
+    primary = _fingerprints(gnupg_dir, home, name)[0]
+    keys = {"primary": primary}
+    for index in range(signing_subkeys):
+        before = _fingerprints(gnupg_dir, home, name)
+        _gpg(
+            gnupg_dir,
+            home,
+            "--quick-add-key",
+            primary,
+            "ed25519",
+            "sign",
+            "never",
+        )
+        after = _fingerprints(gnupg_dir, home, name)
+        keys[f"sub{index + 1}"] = (set(after) - set(before)).pop()
+    return keys
+
+
+def _verify_signed_tags(temp_directory, home_directory, keys, signers, minimum):
+    gnupg_dir = home_directory / "gnupg"
+    keys_dir = home_directory / "keys"
+    keys_dir.mkdir(exist_ok=True)
+    fprs = {
+        name: _create_key(gnupg_dir, home_directory, name, subkeys)
+        for name, subkeys in keys.items()
+    }
+    for key in fprs.values():
+        export_key_to_file(key["primary"], keys_dir, gnupg_dir)
+    env = _gpg_env(gnupg_dir, home_directory)
+    remote_repo_dir = temp_directory / "remote_repo"
+    subprocess.run(
+        ["git", "init", "-q", "-b", "main", remote_repo_dir],
+        check=True,
+        env=env,
+    )
+    git = [
+        "git",
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=t@localhost",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "gpg.format=openpgp",
+        "-c",
+        "gpg.program=gpg",
+    ]
+    subprocess.run(
+        git + ["commit", "-q", "--allow-empty", "-m", "init"],
+        cwd=remote_repo_dir,
+        check=True,
+        env=env,
+    )
+    for index, (name, key) in enumerate(signers):
+        subprocess.run(
+            git
+            + [
+                "tag",
+                "-u",
+                f"{fprs[name][key]}!",
+                "-s",
+                f"tag{index}",
+                "-m",
+                f"tag{index}",
+            ],
+            cwd=remote_repo_dir,
+            check=True,
+            env=env,
+        )
+    args = create_dummy_args(
+        component_directory=temp_directory / "repo",
+        component_repository=f"file://{remote_repo_dir}/",
+        keys_dir=keys_dir,
+        maintainers=[],
+        minimum_distinct_maintainers=minimum,
+    )
+    args.maintainer = [key["primary"] for key in fprs.values()]
+    return args
+
+
+def _valid_sig_output(validsig):
+    return (
+        b"[GNUPG:] NEWSIG\n"
+        b"[GNUPG:] TRUST_ULTIMATE 0 pgp\n" + validsig + b"\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "validsig,expected",
+    [
+        (
+            b"[GNUPG:] VALIDSIG "
+            + b"a" * 40
+            + b" 2026-01-01 0 0 4 0 22 8 00 "
+            + b"B" * 40
+            + b" future-arg",
+            "B" * 40,
+        ),
+        (
+            b"   [GNUPG:] VALIDSIG "
+            + b"A" * 40
+            + b" 2026-01-01 0 0 4 0 22 8 00 "
+            + b"B" * 40,
+            None,
+        ),
+        (
+            b"[GNUPG:] VALIDSIG "
+            + b"a" * 40
+            + b" 2026-01-01 0 0 4 0 22 8 00 "
+            + b"A" * 45,
+            None,
+        ),
+        (
+            b"[GNUPG:] VALIDSIG "
+            + b"a" * 40
+            + b" 2026-01-01 0 0 4 0 22 8 00 "
+            + b"b" * 40,
+            "B" * 40,
+        ),
+        (
+            b"[GNUPG:] VALIDSIG " + b"c" * 64 + b" 2026-01-01 0 0 4 0 22 8 00",
+            "C" * 64,
+        ),
+    ],
+)
+def test_verify_git_obj_validsig(
+    monkeypatch, temp_directory, validsig, expected
+):
+    output = _valid_sig_output(validsig)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, b"", output),
+    )
+    assert (
+        verify_git_obj("gpg", temp_directory, temp_directory, "tag", "tag")
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "keys,signers,minimum,found",
+    [
+        ({"alice": 2}, [("alice", "sub1"), ("alice", "sub2")], 2, 1),
+        ({"alice": 1}, [("alice", "primary"), ("alice", "sub1")], 2, 1),
+        ({"alice": 1, "bob": 1}, [("alice", "sub1"), ("bob", "sub1")], 2, 2),
+        ({"alice": 0}, [("alice", "primary")], 1, 1),
+    ],
+)
+def test_repository_distinct_primary_keys(
+    monkeypatch,
+    capsys,
+    temp_directory,
+    home_directory,
+    keys,
+    signers,
+    minimum,
+    found,
+):
+    monkeypatch.setenv("HOME", str(home_directory))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    args = _verify_signed_tags(
+        temp_directory, home_directory, keys, signers, minimum
+    )
+    if found < minimum:
+        with pytest.raises(ValueError) as e:
+            get_and_verify_source(args)
+        assert e.value.args == (
+            f"Not enough distinct tag signatures. Found {found}, "
+            f"mandatory minimum is {minimum}.",
+        )
+    else:
+        get_and_verify_source(args)
+        assert (
+            f"Enough distinct tag signatures. Found {found}, "
+            f"mandatory minimum is {minimum}." in capsys.readouterr().out
+        )
 
 
 def test_repository_with_signed_commit(capsys, temp_directory, home_directory):
