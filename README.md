@@ -1370,6 +1370,15 @@ specify output artifacts.
 
 ## Qubes builder configuration
 
+Run `./qb --builder-conf builder.yml lint` to check the configuration without
+fetching sources or starting a build. The command exits nonzero on the first
+error. It checks for duplicate YAML keys (including in included files) and
+validates template fields. After resolving includes and `+templates`, it checks
+that versioned Debian, Fedora and CentOS Stream names match their distribution
+and that `-xfce`, `-minimal` and `-gnome` match the flavor. Fedora GNOME may
+use the default flavor. Custom template names do not need to follow these
+conventions. Lint checks the whole configuration even when filters are supplied.
+
 Options available in `builder.yml`:
 
 - `git`:

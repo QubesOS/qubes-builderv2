@@ -138,6 +138,10 @@ class Config:
     def __repr__(self):
         return f"<Config {str(self._conf_file)}>"
 
+    @staticmethod
+    def _read_config(conf_file: Path):
+        return yaml.safe_load(conf_file.read_text())
+
     @classmethod
     def _load_config(cls, conf_file: Path, options: dict = None):
         if not conf_file.exists():
@@ -145,7 +149,7 @@ class Config:
                 f"Cannot find builder configuration '{conf_file}'."
             )
         try:
-            conf = yaml.safe_load(conf_file.read_text())
+            conf = cls._read_config(conf_file)
         except yaml.YAMLError as e:
             raise ConfigError(f"Failed to parse config '{conf_file}'.") from e
 
