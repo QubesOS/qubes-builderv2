@@ -17,10 +17,12 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import re
 import shutil
 import tempfile
 from pathlib import Path
 
+from qubesbuilder.common import sanitize_line
 from qubesbuilder.component import QubesComponent
 from qubesbuilder.config import Config
 from qubesbuilder.distribution import QubesDistribution
@@ -138,6 +140,36 @@ class DEBSignPlugin(SignPlugin):
                     f"{self.component}:{self.dist}:{directory}: Nothing to sign."
                 )
                 continue
+
+            # debsign evaluates in a shell the .dsc and .buildinfo names it
+            # reads in the .changes file, which the build executor wrote, and
+            # signs the files in place. Accept only regular files and, in every
+            # line after the first Files or Checksum header, only ASCII and the
+            # .dsc and .buildinfo names recorded by the build stage. debsign
+            # takes the last word of a line, split on spaces and tabs only, but
+            # in a UTF-8 locale its sed keeps the text before invalid bytes.
+            for key in ("changes", "dsc", "buildinfo"):
+                path = build_artifacts_dir / build_info[key]
+                if path.is_symlink() or not path.is_file():
+                    msg = f"{self.component}:{self.dist}:{directory}: '{path}' is not a file."
+                    raise SignError(msg)
+            changes = build_artifacts_dir / build_info["changes"]
+            expected = {build_info[k].encode() for k in ("dsc", "buildinfo")}
+            data = changes.read_bytes()
+            first = re.search(rb"^(Files|Checksum)", data, re.M)
+            lines = data[first.start() :].split(b"\n") if first else []
+            for line in lines:
+                name = re.split(b"[ \t]", line)[-1]
+                if not line.isascii() or (
+                    name not in expected
+                    and name.endswith((b".dsc", b".buildinfo"))
+                ):
+                    msg = (
+                        f"{self.component}:{self.dist}:{directory}: "
+                        f"Unexpected line '{sanitize_line(line)}' in '{changes}'."
+                    )
+                    raise SignError(msg)
+
             try:
                 self.log.info(
                     f"{self.component}:{self.dist}:{directory}: Signing from '{build_info['changes']}' info."
