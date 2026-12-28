@@ -19,12 +19,17 @@
 
 import pytest
 import importlib
+import shutil
+import subprocess
 
+from qubesbuilder.component import QubesComponent
 from qubesbuilder.config import Config
 from qubesbuilder.distribution import QubesDistribution
 from qubesbuilder.executors import ExecutorError
 import qubesbuilder.log as qb_log
 import qubesbuilder.plugins as qb_plugins
+from qubesbuilder.plugins.sign import SignError
+from qubesbuilder.plugins.sign_deb import DEBSignPlugin
 from qubesbuilder.plugins.upload import UploadError, UploadPlugin
 
 
@@ -209,3 +214,97 @@ def test_run_wraps_executor_error(config, monkeypatch):
 
     with pytest.raises(UploadError, match="Failed to upload to remote host"):
         plugin.run(repository_publish="unstable")
+
+
+CHANGES = (
+    "Format: 1.8\nChanged-By: Frédéric <test@localhost>\nChecksums-Sha1:\n"
+    "{extra} 0 0 comp_1.0-1.dsc\n 0 0 comp_1.0-1_amd64.buildinfo\n"
+)
+
+
+@pytest.fixture
+def deb_signer(config, home_directory, monkeypatch):
+    if not shutil.which("debsign"):
+        pytest.skip("debsign is required")
+    monkeypatch.setenv("GNUPGHOME", str(home_directory / "gnupg"))
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    monkeypatch.setattr(QubesComponent, "get_source_commit_hash", lambda s: "")
+    config.set("sign-key", {"deb": "632F8C69E01B25C9E0C3ADF2F360C0D259FB650C"})
+    source = config.sources_dir / "comp"
+    source.mkdir(parents=True)
+    (source / ".qubesbuilder").write_text("vm:\n deb:\n  build: [debian]\n")
+    (source / "version").write_text("1.0\n")
+    plugin = DEBSignPlugin(
+        component=QubesComponent(source),
+        dist=QubesDistribution("vm-bookworm"),
+        config=config,
+        stage="sign",
+    )
+    build = plugin.get_dist_component_artifacts_dir("build")
+    files = {
+        "dsc": build / "comp_1.0-1.dsc",
+        "debian": build / "comp_1.0-1.tar.xz",
+        "buildinfo": build / "comp_1.0-1_amd64.buildinfo",
+        "changes": build / "comp_1.0-1_amd64.changes",
+    }
+    info = {"package-type": "native", "packages": []}
+    info.update({key: path.name for key, path in files.items()})
+    plugin.save_dist_artifacts_info("build", "debian", info)
+    files["dsc"].write_text("Format: 3.0 (native)\nSource: comp\n")
+    files["debian"].write_text("")
+    files["buildinfo"].write_text(
+        "Format: 1.0\nChecksums-Sha1:\n 0 0 comp_1.0-1.dsc\n"
+    )
+    files["changes"].write_text(CHANGES.format(extra=""), encoding="utf-8")
+    return plugin, files
+
+
+def test_sign_deb_signs_recorded_files(deb_signer):
+    plugin, files = deb_signer
+    plugin.run()
+
+    for key in ("dsc", "buildinfo", "changes"):
+        subprocess.run(
+            ["gpg", "--verify", files[key]], check=True, capture_output=True
+        )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        pytest.param(" 0 0 $(touch${IFS}MARKER).dsc\n", id="substitution"),
+        pytest.param(" 0 0 `touch${IFS}MARKER`.buildinfo\n", id="backticks"),
+        pytest.param(' 0 0 x";touch${IFS}MARKER;a=".dsc\n', id="quote-break"),
+        pytest.param("X-Other: x $(touch${IFS}MARKER).dsc\n", id="other-field"),
+        pytest.param(" 0 0 $(touch${IFS}MARKER)\vcomp_1.0-1.dsc\n", id="vtab"),
+        pytest.param(
+            " 0 0 $(touch${IFS}MARKER)\udcff comp_1.0-1.dsc\n", id="bad-utf8"
+        ),
+        pytest.param(" 0 0 ../outside.dsc\n", id="parent-directory"),
+        pytest.param(" 0 0 other_1.0.dsc\n", id="other-dsc"),
+    ],
+)
+def test_sign_deb_refuses_unexpected_names(deb_signer, tmp_path, extra):
+    plugin, files = deb_signer
+    marker = tmp_path / "marker"
+    text = CHANGES.format(extra=extra.replace("MARKER", str(marker)))
+    files["changes"].write_text(
+        text, encoding="utf-8", errors="surrogateescape"
+    )
+
+    with pytest.raises(SignError) as error:
+        plugin.run()
+
+    assert not marker.exists()
+    assert "Unexpected line" in str(error.value)
+    assert files["changes"].read_text(errors="surrogateescape") == text
+
+
+@pytest.mark.parametrize("key", ["changes", "dsc", "buildinfo"])
+def test_sign_deb_refuses_symlinked_files(deb_signer, tmp_path, key):
+    plugin, files = deb_signer
+    files[key].rename(tmp_path / "moved")
+    files[key].symlink_to(tmp_path / "moved")
+
+    with pytest.raises(SignError, match="is not a file"):
+        plugin.run()
