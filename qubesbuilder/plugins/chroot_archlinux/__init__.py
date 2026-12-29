@@ -23,6 +23,26 @@ from qubesbuilder.executors import ExecutorError
 from qubesbuilder.plugins.chroot import ChrootError, ChrootPlugin
 
 
+def get_devtools_check_cmd(executables):
+    """
+    Return commands failing early with an actionable message when Arch Linux
+    devtools executables are not available in the executor environment.
+
+    Each command is a single compound statement so that it can be safely
+    chained with '&&' by executors.
+    """
+    cmd = []
+    for executable in executables:
+        cmd.append(
+            f"if ! command -v {executable} >/dev/null 2>&1; then "
+            f"echo 'ERROR: {executable} not found in the executor."
+            f" Install Arch Linux devtools, see the Arch Linux devtools"
+            f" section in README.md.' >&2; "
+            f"exit 1; fi"
+        )
+    return cmd
+
+
 def get_pacman_cmd(
     gen_path,
     conf_template,
@@ -210,11 +230,15 @@ class ArchlinuxChrootPlugin(ChrootPlugin):
 
         executor_chroot_dir = self.executor.get_cache_dir() / "root"
 
-        cmd = pacman_cmd + get_archchroot_cmd(
-            executor_chroot_dir,
-            pacman_conf,
-            makepkg_conf,
-            additional_packages=additional_packages,
+        cmd = (
+            get_devtools_check_cmd(["mkarchroot"])
+            + pacman_cmd
+            + get_archchroot_cmd(
+                executor_chroot_dir,
+                pacman_conf,
+                makepkg_conf,
+                additional_packages=additional_packages,
+            )
         )
 
         cmd += [

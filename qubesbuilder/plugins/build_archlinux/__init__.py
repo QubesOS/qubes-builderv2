@@ -31,6 +31,7 @@ from qubesbuilder.executors.local import LocalExecutor
 from qubesbuilder.plugins import PluginDependency
 from qubesbuilder.plugins.build import BuildPlugin, BuildError
 from qubesbuilder.plugins.chroot_archlinux import (
+    get_devtools_check_cmd,
     get_pacman_cmd,
     get_archchroot_cmd,
 )
@@ -276,7 +277,9 @@ class ArchlinuxBuildPlugin(BuildPlugin):
 
             makepkg_conf = f"{self.executor.get_plugins_dir()}/chroot_archlinux/conf/makepkg-x86_64.conf"
 
-            cmd = [
+            cmd = get_devtools_check_cmd(
+                ["mkarchroot", "qubes-x86_64-build"]
+            ) + [
                 f"sudo mkdir -p /usr/local/share/devtools/makepkg.conf.d/",
                 f"sudo cp {makepkg_conf} /usr/local/share/devtools/makepkg.conf.d/qubes-x86_64.conf",
             ]
