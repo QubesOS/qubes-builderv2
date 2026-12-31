@@ -65,7 +65,6 @@ executor:
 stages:
   - fetch
   - prep
-  - pre
   - build
   - post
   - verify

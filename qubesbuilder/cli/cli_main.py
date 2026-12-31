@@ -31,6 +31,7 @@ from qubesbuilder.cli.cli_cleanup import cleanup
 from qubesbuilder.cli.cli_config import config
 from qubesbuilder.cli.cli_exc import CliError
 from qubesbuilder.cli.cli_installer import installer
+from qubesbuilder.cli.cli_lint import lint
 from qubesbuilder.cli.cli_list_deps import list_deps
 from qubesbuilder.cli.cli_package import package
 from qubesbuilder.cli.cli_repository import repository
@@ -236,6 +237,10 @@ def main(
         ctx.obj = ContextObj()
         return
 
+    if ctx.invoked_subcommand == "lint":
+        ctx.obj = (builder_conf, parse_config_from_cli(option))
+        return
+
     obj = init_context_obj(builder_conf=builder_conf, option=option)
 
     # verbose/debug modes are also provided by builder configuration
@@ -299,6 +304,7 @@ main.add_command(template)
 main.add_command(repository)
 main.add_command(installer)
 main.add_command(config)
+main.add_command(lint)
 main.add_command(cleanup)
 main.add_command(list_deps)
 main.add_command(self_group, name="self")
