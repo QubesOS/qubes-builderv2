@@ -17,6 +17,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+from pathlib import Path
+
 from qubesbuilder.component import QubesComponent
 from qubesbuilder.config import Config
 from qubesbuilder.distribution import QubesDistribution
@@ -62,6 +64,8 @@ class BuildPlugin(Plugin):
             config=config,
             stage=stage,
         )
+
+        self.built_files: list[Path] = []
 
         # Always depend on the prep job for this component/dist.
         self.dependencies.append(

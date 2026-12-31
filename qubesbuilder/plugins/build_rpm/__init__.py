@@ -432,6 +432,9 @@ class RPMBuildPlugin(BuildPlugin):
             self.save_dist_artifacts_info(
                 stage=self.stage, basename=build_bn, info=info
             )
+            self.built_files.extend(
+                artifacts_dir / "rpm" / rpm for rpm in packages_list
+            )
 
 
 PLUGINS = [RPMBuildPlugin]

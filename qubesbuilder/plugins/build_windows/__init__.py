@@ -537,6 +537,11 @@ class WindowsBuildPlugin(BuildPlugin):
                 self.save_dist_artifacts_info(
                     stage=self.stage, basename=target.mangle(), info=info
                 )
+                self.built_files.extend(
+                    artifacts_dir / kind / file
+                    for kind, files in artifacts.items()
+                    for file in files
+                )
         finally:
             if test_sign:
                 self.sign_delete_key(

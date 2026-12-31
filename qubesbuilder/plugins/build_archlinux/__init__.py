@@ -421,6 +421,7 @@ class ArchlinuxBuildPlugin(BuildPlugin):
             self.save_dist_artifacts_info(
                 stage=self.stage, basename=build_bn, info=info
             )
+            self.built_files.extend(pkgs_dir / pkg for pkg in packages_list)
 
 
 PLUGINS = [ArchlinuxBuildPlugin]
