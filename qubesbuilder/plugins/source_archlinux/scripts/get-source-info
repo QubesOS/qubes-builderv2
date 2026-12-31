@@ -25,12 +25,8 @@
 set -e
 set -o pipefail
 
-# Default redirection or errors
-ERR_OUTPUT="/dev/null"
-
 if [ "${DEBUG}" == 1 ]; then
     set -x
-    ERR_OUTPUT="/dev/stderr"
 fi
 
 if test $# -ne 2; then
@@ -50,8 +46,8 @@ fi
 
 # shellcheck disable=SC1090
 # shellcheck disable=SC2154
-(source "${PKGBUILD}" && printf '%s\n' "${pkgname[@]}" > "${SOURCE_DIR}/${DIRECTORY_MANGLE_PATH}_packages.list" 2>$ERR_OUTPUT)
+(source "${PKGBUILD}" && printf '%s\n' "${pkgname[@]}" > "${SOURCE_DIR}/${DIRECTORY_MANGLE_PATH}_packages.list")
 
 # shellcheck disable=SC1090
 # shellcheck disable=SC2154
-(source "${PKGBUILD}" && printf '%s\n' "${arch[0]}" > "${SOURCE_DIR}/${DIRECTORY_MANGLE_PATH}_package_arch" 2>$ERR_OUTPUT)
+(source "${PKGBUILD}" && printf '%s\n' "${arch[0]}" > "${SOURCE_DIR}/${DIRECTORY_MANGLE_PATH}_package_arch")
